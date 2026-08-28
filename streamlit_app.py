@@ -17,12 +17,13 @@ from src.audio.analyzer import analyze_audio_chunk
 from src.agent.graph import AudioReActGraph
 from src.agent.ollama_reasoner import OllamaReasoner
 from src.rag.store import AudioRAGStore
+from src.result_agent import run_result_agent, save_result_report
 
 # ---------------- CONFIG ----------------
 MAX_REACT_STEPS = 3
 LOW_CONFIDENCE_THRESHOLD = 0.60
 HIGH_CONFIDENCE_THRESHOLD = 0.80
-OLLAMA_MODEL = "qwen3:8b"
+OLLAMA_MODEL = "qwen3.5:9b"
 OLLAMA_BASE_URL = "http://localhost:11434"
 OLLAMA_TIMEOUT = 90
 OLLAMA_MAX_RETRIES = 2
@@ -45,6 +46,8 @@ def init_state():
         "final_state": None,
         "report_data": None,
         "report_path": None,
+        "result_report": None,
+        "result_report_path": None,
         "audio_file_id": None,
         "student_id": "",
         "historical_count": None,
@@ -151,6 +154,7 @@ def render_pipeline(active=None):
         ("06", "RAG", "Memory"),
         ("07", "ReAct", "Reasoning"),
         ("08", "Report", "Output"),
+        ("09", "Result", "Integrity"),
     ]
     html = '<div class="pipeline">'
     for num, title, sub in steps:
@@ -269,7 +273,7 @@ h1,h2,h3{font-family:'Space Grotesk',sans-serif;color:var(--ink)!important}
 .hero h1{color:white!important;font-size:2.35rem;margin:0 0 5px}.hero p{color:#cfd5e9;margin:0;font-size:1rem}.hero-right{text-align:right;color:#d9dded;font-size:.9rem}
 .eyebrow{font-size:.72rem;font-weight:700;letter-spacing:.12em;color:#818ba1}.section-head{display:flex;align-items:end;justify-content:space-between;margin:26px 0 12px}.section-head h2{font-size:1.25rem;margin:0}.section-head p{margin:0;color:var(--muted);font-size:.85rem}
 .metric-card{background:white;border:1px solid var(--line);border-radius:17px;padding:18px 19px;min-height:112px;box-shadow:0 5px 18px rgba(30,40,70,.035)}.metric-label{font-size:.78rem;color:var(--muted);font-weight:600}.metric-value{font-family:'Space Grotesk';font-size:1.75rem;font-weight:700;margin-top:8px}.metric-caption{font-size:.75rem;color:#9099a9;margin-top:4px}
-.pipeline{display:grid;grid-template-columns:repeat(8,1fr);gap:8px;background:#fff;border:1px solid var(--line);padding:10px;border-radius:17px}.pipe-step{display:flex;align-items:center;gap:9px;padding:10px;border-radius:12px;color:#697387}.pipe-step.active{background:#f0efff;color:#3e40aa}.pipe-num{font-size:.7rem;font-weight:700;color:#9aa2b2}.pipe-step b{font-size:.78rem;display:block}.pipe-step small{font-size:.66rem;color:#9aa2b2}
+.pipeline{display:grid;grid-template-columns:repeat(9,1fr);gap:8px;background:#fff;border:1px solid var(--line);padding:10px;border-radius:17px}.pipe-step{display:flex;align-items:center;gap:9px;padding:10px;border-radius:12px;color:#697387}.pipe-step.active{background:#f0efff;color:#3e40aa}.pipe-num{font-size:.7rem;font-weight:700;color:#9aa2b2}.pipe-step b{font-size:.78rem;display:block}.pipe-step small{font-size:.66rem;color:#9aa2b2}
 .upload-card{background:white;border:1px dashed #b8bfd0;border-radius:18px;padding:20px}.result-card,.evidence-card,.system-card{background:white;border:1px solid var(--line);border-radius:18px;padding:20px;margin-bottom:12px;box-shadow:0 5px 18px rgba(30,40,70,.035)}
 .result-top{display:flex;justify-content:space-between;align-items:start}.result-card h3{margin:4px 0;font-size:1.25rem}.result-meta{display:flex;justify-content:space-between;align-items:center;color:var(--muted);font-size:.82rem;margin-top:12px}.confidence{margin-top:14px}.confidence-track,.mini-bar{height:7px;background:#edf0f6;border-radius:99px;overflow:hidden}.confidence-track span,.mini-bar span{display:block;height:100%;background:linear-gradient(90deg,#5b5ce2,#22b6ce);border-radius:99px}.chunk-tile{border:1px solid var(--line);background:#fff;border-radius:15px;padding:13px;margin-bottom:8px}.chunk-index{font-size:.65rem;font-weight:700;color:#919aaa;letter-spacing:.1em}.chunk-label{font-weight:700;margin-top:5px;font-size:.9rem}.chunk-time{font-size:.75rem;color:var(--muted);margin:3px 0 9px}.chunk-tile small{font-size:.68rem;color:#8b94a5}
 .badge{display:inline-block;border-radius:99px;padding:5px 9px;font-size:.68rem;font-weight:700}.badge.green{background:#e8f8f1;color:#087b50}.badge.amber{background:#fff4df;color:#9a6200}.badge.blue{background:#eceeff;color:#4749b7}.badge.cyan{background:#e6f8fc;color:#087e99}.badge.violet{background:#f1eaff;color:#7040b7}
@@ -284,13 +288,13 @@ with st.sidebar:
     st.markdown("<div style='font-family:Space Grotesk;font-size:1.2rem;font-weight:700'>🎧 Audio Detection Agent</div>", unsafe_allow_html=True)
     st.caption("Local detection • RAG • ReAct")
     st.divider()
-    options = ["Dashboard", "Analyze Audio", "Results", "Agent Reasoning", "Evidence", "Student Memory", "System"]
+    options = ["Dashboard", "Analyze Audio", "Results", "Result Agent", "Agent Reasoning", "Evidence", "Student Memory", "System"]
     current = st.session_state.page if st.session_state.page in options else "Dashboard"
     page = st.radio("WORKSPACE", options, index=options.index(current), label_visibility="visible")
     st.session_state.page = page
     st.divider()
     st.markdown("**LOCAL STACK**")
-    st.caption("● Ollama  ·  qwen3:8b")
+    st.caption("● Ollama  ·  qwen3.5:9b")
     st.caption("● ChromaDB  ·  semantic memory")
     st.caption("● LangGraph  ·  ReAct orchestration")
     st.caption("● Librosa  ·  acoustic analysis")
@@ -360,38 +364,48 @@ elif page == "Analyze Audio":
         progress = st.progress(0)
         status = st.empty()
         try:
-            status.info("01 / 08 · Validating audio")
+            status.info("01 / 09 · Validating audio")
             validation = validate_audio(str(original)); duration = safe_float(validation.get("duration")); progress.progress(10)
-            status.info("02 / 08 · Preprocessing to mono / 16 kHz")
+            status.info("02 / 09 · Preprocessing to mono / 16 kHz")
             proc_dir = PROJECT_ROOT / "data" / "processed_audio"; proc_dir.mkdir(parents=True, exist_ok=True)
             processed = proc_dir / f"{audio_file_id}.wav"; preprocess_audio(input_path=str(original), output_path=str(processed)); st.session_state.processed_audio_path = str(processed); progress.progress(20)
-            status.info("03 / 08 · Building overlapping chunks")
+            status.info("03 / 09 · Building overlapping chunks")
             chunk_dir = PROJECT_ROOT / "data" / "audio_chunks" / audio_file_id; chunk_dir.mkdir(parents=True, exist_ok=True)
             chunks = chunk_audio(wav_path=str(processed), output_dir=str(chunk_dir), chunk_seconds=CHUNK_SECONDS, overlap_seconds=OVERLAP_SECONDS)
             if not chunks: raise RuntimeError("No audio chunks were created.")
             st.session_state.chunks = chunks
             st.session_state.chunk_paths = {str(c.get("chunk_id")): c.get("storage_path") for c in chunks}
             progress.progress(30)
-            status.info("04 / 08 · Extracting acoustic evidence")
+            status.info("04 / 09 · Extracting acoustic evidence")
             analyses = {}
             for c in chunks: analyses[str(c["chunk_id"])] = analyze_audio_chunk(c["storage_path"])
             st.session_state.precomputed_analyses = analyses; progress.progress(45)
-            status.info("05 / 08 · Connecting student-scoped semantic memory")
+            status.info("05 / 09 · Connecting student-scoped semantic memory")
             rag = AudioRAGStore(ollama_base_url=OLLAMA_BASE_URL, embedding_model=EMBEDDING_MODEL)
             try: historical = rag.count_student_observations(student_id)
             except Exception: historical = None
             st.session_state.historical_count = historical; progress.progress(58)
-            status.info("06 / 08 · Starting LangGraph ReAct controller")
+            status.info("06 / 09 · Starting LangGraph ReAct controller")
             reasoner = OllamaReasoner(model=OLLAMA_MODEL, base_url=OLLAMA_BASE_URL, timeout=OLLAMA_TIMEOUT, max_retries=OLLAMA_MAX_RETRIES)
             agent = AudioReActGraph(rag_store=rag, reasoner=reasoner, low_confidence_threshold=LOW_CONFIDENCE_THRESHOLD, high_confidence_threshold=HIGH_CONFIDENCE_THRESHOLD, max_react_steps=MAX_REACT_STEPS, semantic_top_k=SEMANTIC_TOP_K)
             progress.progress(70)
-            status.info("07 / 08 · Reasoning over evidence")
+            status.info("07 / 09 · Reasoning over evidence")
             final_state = agent.run(audio_file_id=audio_file_id, source_file=str(original), chunks=chunks, student_id=student_id, precomputed_analyses=analyses)
             progress.progress(92)
-            status.info("08 / 08 · Writing structured report")
-            report = build_report(final_state, audio_file_id, original, student_id); report_path = save_report(report, audio_file_id)
-            st.session_state.final_state = final_state; st.session_state.report_data = report; st.session_state.report_path = report_path
-            progress.progress(100); status.success(f"Analysis complete · {duration:.1f}s audio · {len(chunks)} chunks")
+            status.info("08 / 09 · Writing structured Audio Agent report")
+            report = build_report(final_state, audio_file_id, original, student_id)
+            report_path = save_report(report, audio_file_id)
+            st.session_state.final_state = final_state
+            st.session_state.report_data = report
+            st.session_state.report_path = report_path
+            progress.progress(95)
+            status.info("09 / 09 · Result Agent is evaluating exam-integrity evidence")
+            result_report = run_result_agent(report)
+            result_report_path = save_result_report(result_report, PROJECT_ROOT, audio_file_id)
+            st.session_state.result_report = result_report
+            st.session_state.result_report_path = result_report_path
+            progress.progress(100)
+            status.success(f"Analysis complete · {duration:.1f}s audio · {len(chunks)} chunks · Result Agent: {result_report.get('status', 'UNKNOWN')}")
             st.session_state.page = "Results"
             st.rerun()
         except Exception as exc:
@@ -423,6 +437,125 @@ elif page == "Results":
         for i,r in enumerate(results): render_chunk_card(r,i)
         report_json = json.dumps(report, indent=2, ensure_ascii=False)
         st.download_button("⬇ Download JSON report", report_json, f"{st.session_state.audio_file_id}_report.json", "application/json")
+
+
+# ---------------- RESULT AGENT ----------------
+elif page == "Result Agent":
+    result = st.session_state.get("result_report") or {}
+
+    st.markdown(
+        '<div class="section-head"><div><h2>Result Agent</h2>'
+        '<p>Second-stage exam-integrity assessment generated from the Audio Agent report.</p>'
+        '</div></div>',
+        unsafe_allow_html=True,
+    )
+
+    if not result:
+        st.info("Run an Audio Agent analysis first. The Result Agent will automatically evaluate the resulting report.")
+    else:
+        status_value = str(result.get("status", "INSUFFICIENT_DATA"))
+        risk = safe_float(result.get("risk_score"))
+        confidence = safe_float(result.get("confidence"))
+        statistics = result.get("statistics", {}) or {}
+
+        if status_value == "FAIR":
+            tone = "success-callout"
+            badge_tone = "green"
+        elif status_value == "REVIEW":
+            tone = "warning-callout"
+            badge_tone = "amber"
+        elif status_value == "SUSPICIOUS_REVIEW":
+            tone = "warning-callout"
+            badge_tone = "amber"
+        else:
+            tone = "callout"
+            badge_tone = "blue"
+
+        st.markdown(
+            f'<div class="callout {tone}">'
+            f'<div class="eyebrow">RESULT AGENT STATUS</div>'
+            f'<h2 style="margin:5px 0">{status_value}</h2>'
+            f'<p style="color:#687386;margin:0">{result.get("summary", "")}</p>'
+            f'</div>',
+            unsafe_allow_html=True,
+        )
+
+        st.markdown('<div style="height:12px"></div>', unsafe_allow_html=True)
+
+        m = st.columns(4)
+        with m[0]:
+            render_metric("Risk score", f"{risk:.1f}/100", "Evidence-weighted score")
+        with m[1]:
+            render_metric("Assessment confidence", f"{confidence*100:.0f}%", "Confidence in risk assessment")
+        with m[2]:
+            render_metric("Flagged chunks", statistics.get("suspicious_chunk_count", 0), "Chunks contributing evidence")
+        with m[3]:
+            render_metric("Flagged audio", f'{safe_float(statistics.get("suspicious_audio_seconds")):.1f}s', "Merged suspicious ranges")
+
+        st.markdown(
+            '<div class="section-head"><div><h2>Evidence</h2>'
+            '<p>Events inherited from the Audio Agent and weighted by the Result Agent.</p>'
+            '</div></div>',
+            unsafe_allow_html=True,
+        )
+
+        evidence = result.get("evidence", []) or []
+        if evidence:
+            rows = []
+            for item in evidence:
+                rows.append({
+                    "Time": f'{safe_float(item.get("start_timestamp")):.1f}s – {safe_float(item.get("end_timestamp")):.1f}s',
+                    "Event": item.get("event", "OTHER"),
+                    "Audio confidence": f'{safe_float(item.get("audio_confidence"))*100:.0f}%',
+                    "Risk contribution": round(safe_float(item.get("contribution")), 1),
+                    "Audio Agent review": "Yes" if item.get("audio_agent_review_required") else "No",
+                })
+            st.dataframe(rows, use_container_width=True, hide_index=True)
+
+            for item in evidence:
+                with st.expander(
+                    f'{item.get("event", "OTHER")} · {safe_float(item.get("start_timestamp")):.1f}s → {safe_float(item.get("end_timestamp")):.1f}s'
+                ):
+                    st.write(item.get("reason", "No explanation available."))
+                    st.caption(
+                        f'Risk contribution: {safe_float(item.get("contribution")):.1f} · '
+                        f'Audio confidence: {safe_float(item.get("audio_confidence")):.3f}'
+                    )
+        else:
+            st.markdown(
+                '<div class="callout success-callout"><b>No weighted suspicious evidence detected.</b><br>'
+                '<span style="color:#687386">The Result Agent found no audio events that require additional review.</span></div>',
+                unsafe_allow_html=True,
+            )
+
+        event_counts = statistics.get("event_counts", {}) or {}
+        if event_counts:
+            st.markdown(
+                '<div class="section-head"><div><h2>Audio Event Distribution</h2>'
+                '<p>Raw event labels received from the Audio Agent.</p></div></div>',
+                unsafe_allow_html=True,
+            )
+            st.bar_chart(event_counts)
+
+        ranges = result.get("suspicious_time_ranges", []) or []
+        if ranges:
+            st.markdown(
+                '<div class="section-head"><div><h2>Flagged Time Ranges</h2>'
+                '<p>Overlapping evidence windows are merged to avoid double counting.</p></div></div>',
+                unsafe_allow_html=True,
+            )
+            for item in ranges:
+                st.warning(
+                    f'Potentially relevant audio: {safe_float(item.get("start")):.1f}s → {safe_float(item.get("end")):.1f}s'
+                )
+
+        result_json = json.dumps(result, indent=2, ensure_ascii=False)
+        st.download_button(
+            "⬇ Download Result Agent report",
+            result_json,
+            f'{st.session_state.audio_file_id}_result_report.json',
+            "application/json",
+        )
 
 # ---------------- AGENT ----------------
 elif page == "Agent Reasoning":

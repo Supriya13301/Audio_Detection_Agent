@@ -15,7 +15,7 @@ import requests
 
 DEFAULT_BASE_URL = "http://localhost:11434"
 
-DEFAULT_MODEL = "qwen3:8b"
+DEFAULT_MODEL = "qwen3.5:9b"
 
 DEFAULT_TIMEOUT = 90
 

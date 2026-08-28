@@ -7,7 +7,7 @@ def create_audio_agent(
     chroma_dir="./data/chroma",
     collection_name="audio_chunks",
     ollama_url="http://127.0.0.1:11434",
-    ollama_model="qwen3:8b",
+    ollama_model="qwen3.5:9b",
     max_react_steps=4,
 ):
 
